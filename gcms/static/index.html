@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>GC-MS デコンボリューション</title>
+<style>
+:root{--bg:#f4f5f6;--panel:#fff;--ink:#1d2329;--mute:#626c76;--line:#d9dde1;--acc:#0b63b0;--sel:#e1edf9;--red:#b3372b}
+@media(prefers-color-scheme:dark){:root{--bg:#16191c;--panel:#1f2327;--ink:#e6e9ec;--mute:#9aa4ae;--line:#363c42;--acc:#6db3f2;--sel:#24394d;--red:#ef8a7e}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;font:13px/1.45 -apple-system,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+.gap{width:1px;height:20px;background:var(--line)}
+button,select,input{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 9px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}button:disabled{opacity:.45;cursor:default}
+button.main{background:var(--acc);border-color:var(--acc);color:var(--panel);font-weight:600}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+label{color:var(--mute);white-space:nowrap}label input,label select{color:var(--ink);margin-left:3px}
+#status{padding:4px 12px;color:var(--mute);min-height:27px;overflow-wrap:anywhere}#status.err{color:var(--red);font-weight:600}
+main{flex:1;min-height:0;display:grid;grid-template-rows:minmax(200px,40%) 1fr;gap:8px;padding:0 12px 12px}
+.low{display:grid;grid-template-columns:minmax(380px,1.1fr) 1fr 1.1fr;gap:8px;min-height:0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;display:flex;flex-direction:column;min-height:0;min-width:0}
+h2{font-size:12px;margin:0;padding:6px 10px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;justify-content:space-between}
+h2 small{font-weight:400;color:var(--mute)}
+.plot{flex:1;min-height:0;position:relative}canvas{position:absolute;inset:0;width:100%;height:100%}
+.scroll{overflow:auto;flex:1;min-height:0}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:var(--panel);text-align:right;color:var(--mute);font-weight:500;padding:4px 7px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{text-align:right;padding:3px 7px;border-bottom:1px solid var(--line);white-space:nowrap}
+th.l,td.l{text-align:left}td.l{max-width:112px;overflow:hidden;text-overflow:ellipsis}
+#hits td.l{max-width:230px}tr.weak td.l{color:var(--mute);font-style:italic}tbody tr{cursor:pointer}tbody tr:hover,tbody tr.on{background:var(--sel)}
+[hidden]{display:none!important}#samples,#chips,#ovtools,#normtools{display:flex;gap:6px;align-items:center;flex-wrap:wrap}#samples{padding:4px 9px;font-size:12px;color:var(--mute)}#samples button{padding:1px 8px}
+#normtools input:not([type]){width:58px;padding:1px 5px}#npick[aria-pressed=true]{border-color:var(--red);color:var(--red);font-weight:700}#normnote{color:var(--red)}
+.chip{display:inline-flex;align-items:center;gap:5px;max-width:300px;color:var(--ink)}.chip i{flex:none;width:14px;height:3px}.chip .pickname{border-color:transparent;background:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chip .pickname[aria-pressed=true]{border-color:currentColor;font-weight:700}.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chip button{padding:0 5px!important}
+.tools{display:flex;gap:6px;align-items:center;white-space:nowrap}h2 button{font-weight:500;padding:2px 8px}#man[aria-pressed=true]{border-color:var(--red);color:var(--red);font-weight:700}.pick{cursor:crosshair}
+.empty{padding:20px;color:var(--mute)}
+.stack{display:grid;grid-template-rows:1fr 1fr;gap:8px;min-height:0;min-width:0}.right{grid-template-rows:1.35fr 1fr}
+#mol{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;padding:6px}#molimg{flex:1;min-height:0;max-width:100%;background:#fff;border-radius:4px;object-fit:contain}
+#molnote{margin:4px 0 0;color:var(--mute);font-size:12px;text-align:center}#molname{overflow-wrap:anywhere}
+</style></head><body>
+<header>
+<button data-pick="d">.Dを開く</button><button data-pick="file">mzML / cdfを開く</button>
+<button data-pick="lib">ライブラリ追加</button><button id="clr">ライブラリ解除</button><button data-pick="cal">RI較正</button>
+<span class="gap"></span>
+<label>感度<select id="sensitivity"><option value="low">低<option value="medium" selected>中<option value="high">高</select></label>
+<label>分解能<select id="resolution"><option value="low">低<option value="medium" selected>中<option value="high">高</select></label>
+<label>ピーク幅<input id="width" type="number" min="4" max="60" value="12" style="width:56px" title="スキャン数"></label>
+<label>走査方向<select id="direction"><option value="auto">自動<option value="none">補正なし<option value="down" selected>高→低<option value="up">低→高</select></label>
+<label>除外m/z<input id="exclude" placeholder="207, 281" style="width:90px"></label>
+<button class="main" id="go">解析</button>
+<span class="gap"></span><button id="csv">CSV保存</button><button id="msp">MSP保存</button>
+</header>
+<div id="status" role="status">測定データを開いてください。</div>
+<main>
+<section><h2><span>クロマトグラム <small>ドラッグで拡大、ダブルクリックで全体、▼が検出成分<span id="ovhint" hidden>。線をつかんで上下に動かすと、ずらせます。試料名か▼を押すと、その試料の結果に切り替わります</span></small></span>
+<span class="tools"><button id="man" aria-pressed="false">手動で減算</button><button id="manclr" hidden>選び直す</button><button id="manadd" class="main" hidden>成分に追加</button>
+<button id="eictop" hidden>この成分のEIC</button><label id="ticlab" hidden><input type="checkbox" id="ticon">TICも表示</label><label>EIC m/z<input id="eic" placeholder="55, 74（複数可）" style="width:150px"></label><button id="eicclr" hidden>TICに戻す</button></span></h2><div id="samples"><span>重ねる試料</span><button data-over="d">＋ .D</button><button data-over="file">＋ mzML / cdf</button><span id="chips"></span>
+<span id="ovtools" hidden><button id="even">等間隔にずらす</button><button id="flat">ずれを戻す</button></span>
+<span id="normtools"><label title="範囲の中で一番高い山を、試料ごとに100%にします"><input type="checkbox" id="norm">最大ピークで規格化</label><label>範囲<input id="n0" placeholder="開始" aria-label="規格化範囲の開始（分）"></label>–<label><input id="n1" placeholder="終了" aria-label="規格化範囲の終了（分）">分</label><button id="npick" aria-pressed="false">ドラッグで指定</button><button id="nclr" hidden>範囲を消す</button><span id="normnote"></span></span></div><div class="plot"><canvas id="tic"></canvas></div></section>
+<div class="low">
+<section><h2><span>検出成分 <small id="cname"></small> <small>薄字はスコア700未満</small></span><small id="count"></small></h2><div class="scroll"><table><thead><tr><th>#<th>RT<th>RI<th class="l">第1候補<th>スコア<th>面積<th>S/N<th>純度%</tr></thead><tbody id="comps"></tbody></table><div class="empty" id="noc">「解析」を押すと成分が並びます。</div></div></section>
+<div class="stack"><section><h2><span>成分のピーク形状 <small id="pkinfo"></small></span><button id="mandel" hidden>この成分を削除</button></h2><div class="plot"><canvas id="peak"></canvas></div></section>
+<section><h2>検索結果</h2><div class="scroll"><table><thead><tr><th>スコア<th>一致<th>逆一致<th>RI差<th class="l">名前</tr></thead><tbody id="hits"></tbody></table><div class="empty" id="noh">ライブラリを追加すると候補が出ます。</div></div></section></div>
+<div class="stack right"><section><h2><span title="ピークをクリックするとEICを表示します（複数可）">スペクトル <small id="spt"></small></span><label><input type="checkbox" id="raw">抽出前と比較</label></h2><div class="plot"><canvas id="spec"></canvas></div></section>
+<section><h2><span>候補の構造式 <small id="molname"></small></span></h2><div id="mol"><img id="molimg" alt="" hidden><p id="molnote"></p></div></section></div>
+</div></main>
+<script>
+const $=q=>document.querySelector(q),COL=['#d1495b','#2e8b6f','#b07d12','#7a5bc7','#2a8fb8','#c0622d','#64748b','#a03c8c'];
+let st={components:[],libs:[]},view=null,eics=[],cur=-1,det=null,hit=0,drag=null;
+const off={},DASH=[[],[6,3],[2,2],[9,3,2,3],[12,4],[4,6],[1,4],[10,2,2,2,2,2],[3,8]];   // off: 試料ごとのずらし量（表示中の最大の高さに対する比）
+const files=()=>st.run?[st.run,...st.others||[]]:[],fileCol=p=>p?COL[(p-1)%COL.length]:css('--ink'),byPos=()=>files().sort((a,b)=>a.pos-b.pos);
+const full=()=>{const f=files();return[Math.min(...f.map(r=>r.times[0])),Math.max(...f.map(r=>r.times[r.times.length-1]))]};
+let nr=null,npick=false;   // 規格化の範囲（分）。nullなら表示中の範囲
+const man={on:false,top:null,tails:[]};
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function say(t,err){$('#status').textContent=t;$('#status').className=err?'err':''}
+async function api(p,b={}){const r=await fetch('/api/'+p,{method:'POST',headers:{'X-App':'gcms'},body:JSON.stringify(b)});
+ const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+const guard=f=>async(...a)=>{try{await f(...a)}catch(e){say(e.message,true)}};
+function ctx(id){const c=$(id),d=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*d;c.height=h*d;
+ const g=c.getContext('2d');g.scale(d,d);g.font='11px -apple-system,sans-serif';return[g,w,h]}
+const fmt=v=>v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(v<1e4?1:0)+'k':String(Math.round(v));
+function ticks(a,b,n){const r=(b-a)/n,p=10**Math.floor(Math.log10(r)),s=[1,2,5,10].map(k=>k*p).find(k=>k>=r),o=[];
+ for(let v=Math.ceil(a/s)*s;v<=b+s*1e-6;v+=s)o.push(+v.toFixed(6));return o}
+function lines(id,x,series,o={}){const[g,w,h]=ctx(id);if(!x)return;const L=46,R=10,T=20,B=22,[a,b]=o.view||[x[0],x[x.length-1]];
+ const at=(t,v=x)=>{let l=0,r=v.length;while(l<r){const m=l+r>>1;v[m]<t?l=m+1:r=m}return l};
+ const G={};for(const s of series){const v=s.x||x,q=G[s.grp]??={m:0,k:1,off:s.off||0,s};s.i0=Math.max(0,at(a,v)-1);s.i1=Math.min(v.length-1,at(b,v)+1);for(let i=s.i0;i<=s.i1;i++)if(s.y[i]>q.m)q.m=s.y[i]}
+ const gs=Object.values(G);if(o.norm){for(const q of gs)q.n=o.nr?0:q.m;
+  if(o.nr)for(const s of series){const v=s.x||x,q=G[s.grp];for(let i=at(o.nr[0],v);i<v.length&&v[i]<=o.nr[1];i++)if(s.y[i]>q.n)q.n=s.y[i]}
+  for(const q of gs)q.k=q.n>0?100/q.n:0}
+ const m0=Math.max(1,...gs.map(q=>q.m*q.k)),ratio=o.ratio||Math.max(1,...gs.map(q=>q.m*q.k/m0+q.off)),mx=m0*ratio*1.06,V=(s,i)=>s.y[i]*G[s.grp].k+G[s.grp].off*m0;
+ const X=t=>L+(t-a)/(b-a)*(w-L-R),Y=v=>h-B-v/mx*(h-T-B);
+ g.fillStyle=css('--mute');g.strokeStyle=css('--line');g.textAlign='center';
+ for(const t of ticks(a,b,8))g.fillText(t,X(t),h-7);
+ g.textAlign='right';for(const v of ticks(0,gs.some(q=>q.off)?m0*1.06:mx,4)){g.beginPath();g.moveTo(L,Y(v)+.5);g.lineTo(w-R,Y(v)+.5);g.stroke();g.fillText((o.norm?v+'%':fmt(v)),L-5,Y(v)+4)}
+ g.save();g.beginPath();g.rect(L,0,w-L-R,h-B+1);g.clip();
+ if(o.norm&&o.nr){g.globalAlpha=.08;g.fillStyle=css('--acc');g.fillRect(X(o.nr[0]),0,X(o.nr[1])-X(o.nr[0]),h-B);g.globalAlpha=1}
+ for(const s of series){const x_=s.x||x,{i0,i1}=s;g.strokeStyle=s.c;g.lineWidth=s.w||1.2;g.setLineDash(s.dash||[]);g.beginPath();
+  for(let i=i0;i<=i1;i++){if(s.y[i]==null)continue;i==i0||s.y[i-1]==null?g.moveTo(X(x_[i]),Y(V(s,i))):g.lineTo(X(x_[i]),Y(V(s,i)))}g.stroke()}
+ g.setLineDash([]);const pts=[];if(o.marks)for(const m of o.marks){const px=X(m.rt),ss=series.filter(s=>s.grp==m.grp);if(!ss.length||px<L-8||px>w-R+8)continue;const py=Math.max(8,Y(Math.max(...ss.map(s=>{const v=s.x||x;return V(s,Math.min(v.length-1,at(m.rt,v)))})))-5);pts.push({px,py:py-3,grp:m.grp,i:m.i});
+  g.fillStyle=m.on?css('--red'):m.c||css('--acc');const k=m.on?6:4;g.beginPath();g.moveTo(px-k,py-k*1.3);g.lineTo(px+k,py-k*1.3);g.lineTo(px,py);g.fill()}
+ g.restore();g.textAlign='right';for(const q of gs)if(q.off&&q.s.name){let v=q.off*m0;for(const s of series)if(G[s.grp]==q)for(let i=s.i0;i<=s.i1;i++)if(X((s.x||x)[i])>w-R-10-g.measureText(q.s.name).width)v=Math.max(v,V(s,i));g.fillStyle=q.s.c;g.fillText(q.s.name,w-R-3,Math.max(10,Y(v)-4))}
+ g.textAlign='left';let lx=L+4;for(const s of series)if(s.n){g.fillStyle=s.c;
+  if(s.leg){g.strokeStyle=g.fillStyle=css('--mute');g.lineWidth=1.4;g.setLineDash(s.dash||[]);g.beginPath();g.moveTo(lx,8);g.lineTo(lx+26,8);g.stroke();g.setLineDash([]);lx+=30}g.fillText(s.n,lx,12);lx+=g.measureText(s.n).width+12}
+ const hit=(px,py)=>{let best=null;const t=a+(px-L)/(w-L-R)*(b-a),dt=6/(w-L-R)*(b-a);     // つかんだ線の試料
+  for(const s of series){const v=s.x||x,j1=Math.min(v.length-1,at(t+dt,v));let lo=1e9,hi=-1e9;for(let i=Math.max(0,at(t-dt,v)-1);i<=j1;i++){const y=Y(V(s,i));lo=Math.min(lo,y);hi=Math.max(hi,y)}
+   const d=py<lo?lo-py:py>hi?py-hi:0,q=d*10+Math.abs(Y(V(s,Math.min(v.length-1,at(t,v))))-py);if(d<=10&&(!best||q<=best.q+2))best={q,grp:s.grp}}return best?.grp??null};
+ const mark=(px,py)=>{let b=null;const pick=(f,d,max)=>{for(const p of pts)if(f(p)&&d(p)<max&&(!b||d(p)<b.d))b={d:d(p),grp:p.grp,i:p.i}};     // 押した▼。▼の近くが優先、なければ押した線の▼
+  pick(()=>true,p=>Math.hypot(p.px-px,p.py-py),12);if(!b){const G0=hit(px,py)??o.main;pick(p=>p.grp==G0,p=>Math.abs(p.px-px),12)}return b};
+ return{L,R,a,b,w,ratio,hit,mark,ph:h-T-B,none:gs.filter(q=>!q.k).map(q=>q.s.name)}}
+let geo;
+function drawTic(){const r=st.run;$('#ticlab').hidden=$('#eicclr').hidden=!eics.length;$('#eictop').hidden=!det;const f=files(),cmp=f.length>1,tic=!eics.length||$('#ticon').checked,s=[];
+ f.forEach((q,j)=>{const b={grp:q.path,name:q.name,x:q.times,other:j>0,off:cmp?off[q.path]||0:0,leg:cmp};
+  if(tic)s.push({...b,y:q.tic,c:fileCol(q.pos),n:j?'':'TIC'});
+  eics.forEach((e,i)=>{const y=j?e.others[j-1]:e.y;if(y)s.push({...b,y,c:cmp?fileCol(q.pos):COL[i],dash:cmp?DASH[i+(tic?1:0)]:[],n:j?'':'m/z '+e.mz})})});
+ geo=lines('#tic',r&&r.times,s,{view:r&&(view||full()),norm:$('#norm').checked,nr,ratio:drag?.mode=='off'?drag.ratio:0,main:r?.path,marks:!r?[]:[...(st.others||[]).flatMap(q=>q.rts.map((rt,i)=>({rt,i,grp:q.path,c:fileCol(q.pos)}))),...st.components.map(c=>({rt:c.rt,i:c.i,grp:r.path,on:c.i==cur}))]});
+ $('#normnote').textContent=geo?.none.length?'範囲内に信号なし: '+geo.none.join(', '):'';
+ if(geo&&man.on){const g=$('#tic').getContext('2d'),X=t=>geo.L+(t-geo.a)/(geo.b-geo.a)*(geo.w-geo.L-geo.R),H=$('#tic').clientHeight-22;
+  g.save();g.beginPath();g.rect(geo.L,0,geo.w-geo.L-geo.R,H);g.clip();
+  for(const[z,c,n]of[[man.top,css('--red'),'トップ'],...man.tails.map(z=>[z,COL[1],'裾'])]){if(!z)continue;const a=X(z[0]),b=X(z[1]);g.fillStyle=g.strokeStyle=c;g.lineWidth=1.5;
+   g.globalAlpha=.2;g.fillRect(a,14,b-a,H);g.globalAlpha=1;g.beginPath();g.moveTo(a,14);g.lineTo(a,H);g.moveTo(b,14);g.lineTo(b,H);g.stroke();g.textAlign='center';g.fillText(n,(a+b)/2,11)}g.restore()}
+ if(drag&&drag.mode=='zoom'&&drag.x!=drag.s){const g=$('#tic').getContext('2d');g.globalAlpha=.18;g.fillStyle=css('--acc');g.fillRect(Math.min(drag.s,drag.x),0,Math.abs(drag.x-drag.s),999);g.globalAlpha=1}}
+function drawPeak(){$('#pkinfo').textContent=det?.manual?'手動減算　'+det.manual+' 分'+(det.area==null?'':'　面積 '+fmt(det.area)):'';$('#mandel').hidden=!(det?.manual&&cur>=0);if(!det)return ctx('#peak');lines('#peak',det.times,[{y:det.tic,c:css('--mute'),n:'TIC'},...(det.base?[{y:det.base,c:css('--red'),dash:[5,3],n:'ベースライン'}]:[]),{y:det.shape,c:css('--acc'),w:2.2,n:det.manual?'減算後':'抽出成分'},
+ ...det.ions.map((e,i)=>({y:e.y,c:COL[i],n:''+e.mz}))])}
+function drawSpec(){const[g,w,h]=ctx('#spec');$('#spt').textContent='';if(!det)return;const raw=$('#raw').checked,H=det.hits[hit],low=raw?det.raw:H;
+ $('#spt').textContent=low?'上: 抽出成分　下: '+(raw?'抽出前':H.name):'';
+ const all=[...det.mz,...(low?low.mz:[])];let a=Infinity,b=0;for(const m of all){a=Math.min(a,m);b=Math.max(b,m)}a-=8;b+=8;specGeo={a,b,w,mz:all};
+ const L=10,R=10,mid=low?h/2:h-22,X=m=>L+(m-a)/(b-a)*(w-L-R),S=(mid-22)/999;
+ const side=(mz,it,dir,c)=>{g.strokeStyle=g.fillStyle=c;g.lineWidth=1.6;g.beginPath();mz.forEach((m,i)=>{g.moveTo(X(m),mid);g.lineTo(X(m),mid-dir*it[i]*S)});g.stroke();
+  g.textAlign='center';const used=[];mz.map((m,i)=>[it[i],m]).sort((p,q)=>q[0]-p[0]).slice(0,25).forEach(([v,m])=>{const x=X(m);if(v<20||used.some(u=>Math.abs(u-x)<24))return;used.push(x);g.fillText(m,x,mid-dir*v*S+(dir>0?-4:12))})};
+ side(det.mz,det.inten,1,css('--acc'));if(low)side(low.mz,low.inten,-1,css('--red'));
+ g.strokeStyle=css('--mute');g.lineWidth=1;g.beginPath();g.moveTo(L,mid+.5);g.lineTo(w-R,mid+.5);g.stroke();
+ if(!low){g.fillStyle=css('--mute');g.textAlign='center';for(const t of ticks(a,b,7))g.fillText(t,X(t),h-7)}}
+let specGeo=null;const loadEic=guard(async mz=>{try{eics=mz.trim()?(await api('eic',{mz})).ions:[];$('#eic').value=eics.map(e=>e.mz).join(', ');man.on?hint():summary()}finally{drawTic()}});
+const specHit=x=>{if(!det||!specGeo)return null;const{a,b,w,mz}=specGeo;let best=null,d=7;for(const m of mz){const q=Math.abs(10+(m-a)/(b-a)*(w-20)-x);if(q<d){d=q;best=m}}return best};
+let ocl;const loadOcl=()=>ocl??=import('/openchemlib.js');
+async function drawMol(){const H=det?.hits[hit],img=$('#molimg');img.hidden=true;img.removeAttribute('src');$('#molname').textContent=H?H.name:'';
+ $('#molnote').textContent=!det?'':!H?'候補がありません。':H.smiles?'':'このデータには構造の情報がありません。';if(!H?.smiles)return;
+ try{const{Molecule}=await loadOcl();const m=Molecule.fromSmiles(H.smiles),svg=m.toSVG(420,240,'mol',{autoCrop:true,autoCropMargin:12,suppressChiralText:true,suppressCIPParity:true,suppressESR:true,noStereoProblem:true});
+  if(det?.hits[hit]!==H)return;img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);img.alt=H.name+' の構造式';img.hidden=false;
+  $('#molnote').textContent=[m.getMolecularFormula().formula,H.comment.includes('[flat]')&&'立体化学は省略',H.derivative&&'注意: 分子量より重いピークがあり、TMS化などの誘導体のスペクトルの可能性があります。図は元の物質です。'].filter(Boolean).join('　')}
+ catch(e){if(det?.hits[hit]===H)$('#molnote').textContent='構造式を描けませんでした。'}}
+function draw(){drawTic();drawPeak();drawSpec()}
+function row(tb,cells,on,f,score){const tr=tb.insertRow();tr.className=(on?'on ':'')+(score<700?'weak':'');tr.tabIndex=0;cells.forEach(([t,l])=>{const d=tr.insertCell();d.textContent=t??'';if(l){d.className='l';d.title=t??''}});
+ tr.onclick=f;tr.onkeydown=e=>{if(e.key=='Enter')f()}}
+function lists(){chips();const c=$('#comps');c.replaceChildren();for(const x of st.components)row(c,[[(x.manual?'手 ':'')+(x.i+1)],[x.rt.toFixed(3)],[x.ri],[x.hit?.name,1],[x.hit?.score],[x.area==null?'–':fmt(x.area)],[x.sn],[x.purity]],x.i==cur,()=>select(x.i),x.hit?.score);
+ $('#noc').hidden=st.components.length>0;$('#count').textContent=st.components.length?st.components.length+'件':'';
+ const t=$('#hits');t.replaceChildren();(det?.hits||[]).forEach((x,i)=>row(t,[[x.score],[x.match],[x.reverse],[x.dri==null?'':x.dri.toFixed(0)],[x.name,1]],i==hit,()=>{hit=i;lists();drawSpec();drawMol()},x.score));
+ $('#noh').hidden=!!det?.hits.length;$('#noh').textContent=st.libs.length?(det?'一致する候補がありません。':'成分を選ぶと候補が出ます。'):'ライブラリを追加すると候補が出ます。';
+ for(const b of['#csv','#msp'])$(b).disabled=!files().some(f=>f.n);$('#go').disabled=$('#man').disabled=!st.run;$('#clr').disabled=!st.libs.length}
+function summary(){const r=st.run;if(!r)return say(st.libs.length?'ライブラリ: '+st.libs.map(l=>`${l.name}(${l.n}件)`).join(', ')+'。測定データを開いてください。':'測定データを開いてください。');
+ const d={none:'補正なし',down:'高→低',up:'低→高'}[st.info.direction];
+ say([r.name,r.meta.sample,r.meta.date,`${r.times.length}スキャン`,`m/z ${r.mz0}–${r.mz1}`,st.libs.length?'ライブラリ: '+st.libs.map(l=>`${l.name}(${l.n}件)`).join(', '):'ライブラリなし',st.cal&&'RI較正: '+st.cal,d&&'走査方向: '+d,...r.warnings.map(w=>'注意: '+w)].filter(Boolean).join('　|　'),r.warnings.length>0)}
+async function apply(s,keep){st=s;if(!keep||cur>=st.components.length){cur=-1;det=null;hit=0;drawMol()}summary();if(cur>=0)await select(cur);else{lists();draw()}}
+const select=guard(async i=>{const d=await api('component',{i});cur=i;det=d;hit=0;drawMol();manUI();const t=st.components[i].rt;
+ if(view&&(t<view[0]||t>view[1])){const w=(view[1]-view[0])/2;view=[t-w,t+w]}lists();draw();$('#comps tr.on')?.scrollIntoView({block:'nearest'})});
+function chips(){const f=files(),c=$('#chips'),cmp=f.length>1;c.replaceChildren();$('#ovtools').hidden=$('#ovhint').hidden=!cmp;document.querySelectorAll('[data-over]').forEach(b=>b.disabled=!st.run);
+ $('#cname').textContent=cmp?st.run.name:'';$('#cname').style.color=cmp?fileCol(st.run.pos):'';
+ if(cmp)byPos().forEach(q=>{const j=q!==st.run,e=document.createElement('span'),i=document.createElement('i'),n=document.createElement('button');e.className='chip';e.title=q.path;i.style.background=fileCol(q.pos);n.className='pickname';n.textContent=q.name+(q.analyzed?`（${q.n}件）`:'（未解析）');n.ariaPressed=!j;n.title=q.path+(j?'\n押すと、この試料の結果を表示します':'\n結果を表示中');n.onclick=guard(async()=>{if(j)await switchTo(q.path)});e.append(i,n);
+  if(j){const x=document.createElement('button');x.textContent='×';x.title=x.ariaLabel=q.name+' を外す';x.onclick=guard(async()=>{delete off[q.path];await setOthers(await api('others/remove',{path:q.path}))});e.append(x)}c.append(e)})}
+async function setOthers(s){const mz=eics.map(e=>e.mz).join(',');eics=[];await apply(s,true);if(view&&(view[0]>full()[1]||view[1]<full()[0]))view=null;if(mz)await loadEic(mz);else drawTic();if(man.on)hint()}
+const settings=()=>{const b={};for(const k of['sensitivity','resolution','width','direction','exclude'])b[k]=$('#'+k).value;return b};
+const openMark=guard(async b=>{if(b.grp!=st.run.path)await switchTo(b.grp);await select(b.i)});
+async function analyzeMissing(){if(files().some(f=>f.analyzed)&&files().some(f=>!f.analyzed)){say('追加した試料を解析中…');await apply(await api('analyze',{...settings(),missing:true}),true)}}
+async function switchTo(path){if(man.on){man.on=false;man.top=null;man.tails=[]}const s=await api('switch',{path});cur=-1;det=null;hit=0;drawMol();manUI();await setOthers(s);await analyzeMissing()}
+document.querySelectorAll('[data-over]').forEach(b=>b.onclick=guard(async()=>{say('選択画面を開いています…');const{paths}=await api('pick',{kind:b.dataset.over,many:true});if(!paths?.length)return summary();
+ say('読み込み中…');await setOthers(await api('others/add',{paths}));await analyzeMissing()}));
+$('#even').onclick=()=>{byPos().forEach((f,j)=>off[f.path]=j*.4);drawTic()};$('#flat').onclick=()=>{for(const k in off)delete off[k];drawTic()};$('#norm').onchange=drawTic;
+function setNr(z,on=true){nr=z;$('#n0').value=z?z[0].toFixed(2):'';$('#n1').value=z?z[1].toFixed(2):'';$('#nclr').hidden=!z;if(on)$('#norm').checked=true;drawTic()}
+function setPick(v){npick=v;$('#npick').setAttribute('aria-pressed',v);tc.classList.toggle('pick',v||man.on);if(v)say('規格化の範囲を、クロマトグラム上で横にドラッグしてください（Escで中止）。');else man.on?hint():summary()}
+$('#npick').onclick=()=>st.run&&setPick(!npick);$('#nclr').onclick=()=>setNr(null,false);
+$('#n0').onchange=$('#n1').onchange=guard(async()=>{const[p,q]=['#n0','#n1'].map(k=>$(k).value.normalize('NFKC').trim());if(!p&&!q)return setNr(null,false);if(!st.run)return;const f=full(),z=[p?+p:f[0],q?+q:f[1]];
+ if(!z.every(Number.isFinite)||z[0]>=z[1])throw Error('規格化の範囲は「開始 < 終了」になるように、分の数字で入力してください。前の範囲のまま表示しています。');if(z[1]<f[0]||z[0]>f[1])throw Error('規格化の範囲が、測定時間の外です。前の範囲のまま表示しています。');summary();setNr(z)});
+const hint=()=>say(!man.top?'手動減算: ピークトップをクリックしてください（ドラッグすると、その範囲の平均になります）。拡大してから始めると選びやすくなります。':
+ !man.tails.length?'手動減算: 次にピークの裾をクリックしてください。':man.tails.length==1?'減算しました。反対側の裾も選ぶと、両側を直線で結んだベースラインで引き直します。':'両側の裾で減算しました。次にクリックすると、新しいピークトップから選び直します。');
+function manUI(){$('#man').setAttribute('aria-pressed',man.on);$('#manclr').hidden=!(man.on&&man.top);$('#manadd').hidden=!(man.on&&man.tails.length&&det&&cur<0);$('#tic').classList.toggle('pick',man.on)}
+function manReset(){man.top=null;man.tails=[];if(cur<0){det=null;hit=0;drawMol()}manUI();lists();draw()}
+const manPick=guard(async(a,b)=>{const T=st.run.times;let z=[Math.max(T[0],Math.min(a,b)),Math.min(T[T.length-1],Math.max(a,b))];
+ if(!man.top||man.tails.length==2){man.tails=[];if(a==b){const r=(geo.b-geo.a)*14/geo.w,y=eics.length&&!$('#ticon').checked?T.map((_,i)=>eics.reduce((s,e)=>s+e.y[i],0)):st.run.tic;let k=-1;T.forEach((t,i)=>{if(Math.abs(t-a)<=r&&(k<0||y[i]>y[k]))k=i});if(k>=0)z=[T[k],T[k]]}
+  man.top=z;cur=-1;det=null;hit=0;drawMol();hint();manUI();lists();return draw()}
+ man.tails.push(z);try{const d=await api('subtract',{top:man.top,tails:man.tails});cur=-1;det=d;hit=0;hint()}catch(e){man.tails.pop();throw e}finally{manUI();lists();draw();drawMol()}});
+$('#man').onclick=()=>{if(!st.run)return;if(npick)setPick(false);man.on=!man.on;if(man.on){hint();manUI();draw()}else{manReset();summary()}};
+$('#manclr').onclick=()=>{manReset();hint()};
+$('#manadd').onclick=guard(async()=>{const s=await api('manual/add',{top:man.top,tails:man.tails});man.top=null;man.tails=[];await apply(s);await select(s.added);manUI();say('成分に追加しました（番号に「手」が付きます）。続けて次のピークトップを選べます。')});
+$('#mandel').onclick=guard(async()=>{await apply(await api('manual/remove',{i:cur}))});
+addEventListener('keydown',e=>{if(e.key=='Escape'&&npick)setPick(false);else if(e.key=='Escape'&&man.on){man.top?(manReset(),hint()):$('#man').click()}});
+document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=guard(async()=>{const k=b.dataset.pick;say('選択画面を開いています…');const{path}=await api('pick',{kind:k});if(!path)return summary();
+ say('読み込み中…');const run=k=='d'||k=='file',s=await api(run?'open':k=='lib'?'library':'cal',{path});if(run){man.on=false;man.top=null;man.tails=[];manUI();view=null;eics=[];$('#eic').value=''}await apply(s,!run)}));
+$('#clr').onclick=guard(async()=>apply(await api('library/clear'),true));
+$('#go').onclick=guard(async()=>{say('解析中…'+(files().length>1?`（${files().length}試料）`:''));$('#go').disabled=true;try{
+ await apply(await api('analyze',settings()));if(st.components.length)await select(Math.max(0,st.components.findIndex(c=>!view||c.rt>=view[0]&&c.rt<=view[1])));else say('成分が見つかりませんでした。感度を上げてみてください。',true)}finally{$('#go').disabled=!st.run}});
+$('#eic').onchange=e=>loadEic(e.target.value);$('#ticon').onchange=drawTic;$('#eicclr').onclick=()=>{$('#eic').value='';loadEic('')};
+$('#eictop').onclick=()=>det&&loadEic(det.mz.map((m,i)=>[det.inten[i],m]).sort((p,q)=>q[0]-p[0]).slice(0,4).map(p=>p[1]).join(','));
+$('#spec').onclick=e=>{const m=specHit(e.offsetX);if(m==null)return;const l=eics.map(e=>e.mz);loadEic((l.includes(m)?l.filter(x=>x!=m):[...l,m]).join(','))};
+$('#spec').onmousemove=e=>{const m=specHit(e.offsetX);e.target.style.cursor=m==null?'':'pointer';e.target.title=m==null?'':'m/z '+m+(eics.some(x=>x.mz==m)?' のEICを消す':' のEICを表示')};
+$('#raw').onchange=drawSpec;$('#csv').onclick=()=>location='/export.csv';$('#msp').onclick=()=>location='/export.msp';
+const tc=$('#tic'),px=e=>e.clientX-tc.getBoundingClientRect().left,py=e=>e.clientY-tc.getBoundingClientRect().top,tm=x=>geo.a+(x-geo.L)/(geo.w-geo.L-geo.R)*(geo.b-geo.a);
+tc.onpointerdown=e=>{if(geo){drag={s:px(e),x:px(e),y0:py(e),grp:files().length>1&&!man.on&&!npick?geo.hit(px(e),py(e)):null,mode:null,ratio:geo.ratio};tc.setPointerCapture(e.pointerId)}};
+tc.onpointermove=e=>{if(!drag){tc.style.cursor=geo&&!man.on&&!npick&&files().length>1&&geo.hit(px(e),py(e))!=null?'ns-resize':'';return}
+ drag.x=px(e);const dy=drag.y0-py(e),dx=Math.abs(drag.x-drag.s);
+ if(!drag.mode&&Math.max(dx,Math.abs(dy))>5){drag.mode=drag.grp!=null&&Math.abs(dy)>dx?'off':'zoom';drag.from=off[drag.grp]||0}
+ if(drag.mode=='off')off[drag.grp]=Math.min(10,Math.max(0,drag.from+dy/geo.ph*drag.ratio*1.06));if(drag.mode)drawTic()};
+tc.onpointercancel=()=>{drag=null;drawTic()};
+tc.onpointerup=()=>{if(!drag)return;const{s,x,y0:y,mode}=drag;drag=null;if(mode=='off')return drawTic();if(npick){if(Math.abs(x-s)<=5)return drawTic();const f=full();setPick(false);return setNr([Math.max(f[0],tm(Math.min(s,x))),Math.min(f[1],tm(Math.max(s,x)))])}if(man.on){const w=Math.abs(x-s)>5;return manPick(tm(w?s:x),tm(x))}if(Math.abs(x-s)>5){const T=full();view=[Math.max(T[0],tm(Math.min(s,x))),Math.min(T[1],tm(Math.max(s,x)))];drawTic()}
+ else{const b=geo.mark(x,y);b?openMark(b):drawTic()}};
+tc.ondblclick=()=>{if(man.on||npick)return;view=null;drawTic()};
+const ro=new ResizeObserver(draw);ro.observe(document.body);ro.observe(tc.parentElement);matchMedia('(prefers-color-scheme:dark)').onchange=draw;
+guard(async()=>apply(await api('state')))();
+</script></body></html>

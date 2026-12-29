@@ -1,0 +1,51 @@
+Name: Demo A
+Retention_index: SemiStdNP=1150/2/3
+Num Peaks: 5
+55.0500	40	"C0H2"
+74.0500	100	"C0H2"
+87.0500	65	"C0H2"
+143.0500	15	"C0H2"
+270.0500	12	"C0H2"
+
+Name: Demo B
+Retention_index: SemiStdNP=1300/2/3
+Num Peaks: 4
+51.0500	20	"C1H2"
+77.0500	60	"C1H2"
+105.0500	100	"C1H2"
+182.0500	45	"C1H2"
+
+Name: Demo C
+Retention_index: SemiStdNP=1304/2/3
+Num Peaks: 5
+43.0500	70	"C2H2"
+57.0500	100	"C2H2"
+71.0500	60	"C2H2"
+85.0500	40	"C2H2"
+113.0500	10	"C2H2"
+
+Name: Demo D
+Retention_index: SemiStdNP=1450/2/3
+Num Peaks: 4
+57.0500	50	"C3H2"
+91.0500	100	"C3H2"
+119.0500	35	"C3H2"
+134.0500	25	"C3H2"
+
+Name: Demo E
+Retention_index: SemiStdNP=1453/2/3
+Num Peaks: 4
+57.0500	60	"C4H2"
+149.0500	100	"C4H2"
+167.0500	30	"C4H2"
+279.0500	12	"C4H2"
+
+Name: Demo F
+Retention_index: SemiStdNP=1600/2/3
+Num Peaks: 5
+60.0500	80	"C5H2"
+73.0500	100	"C5H2"
+129.0500	40	"C5H2"
+213.0500	20	"C5H2"
+256.0500	30	"C5H2"
+
